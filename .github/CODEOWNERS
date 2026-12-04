@@ -1,0 +1,5 @@
+# Every change is reviewed by Henedo's maintainers. The pinned key and the
+# witness workflow decide what counts as a pass, so they are listed on their own.
+*                                   @Henedo/maintainers
+/keys/                              @Henedo/maintainers
+/.github/workflows/witness.yml      @Henedo/maintainers

@@ -1,0 +1,100 @@
+name: Witness
+
+# Verifies henedo.com from GitHub's infrastructure every six hours and records
+# each release it sees on the `witness` branch (see scripts/witness.js).
+#
+# Three jobs, least privilege each: `verify` reaches the network and cannot
+# write; `record` can write to the ledger branch but runs no verification;
+# `verdict` turns the result into the run's status, which the README badge shows.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: witness
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify henedo.com
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      record: ${{ steps.verify.outputs.record }}
+      verdict: ${{ steps.verify.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Verify
+        id: verify
+        run: |
+          node bin/henedo-verify.js --json > report.json || true
+          node scripts/witness.js summary report.json >> "$GITHUB_STEP_SUMMARY"
+          node scripts/witness.js outputs report.json >> "$GITHUB_OUTPUT"
+
+  record:
+    name: Record in the ledger
+    needs: verify
+    if: ${{ always() && needs.verify.outputs.record != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check out the ledger branch
+        run: |
+          if git ls-remote --exit-code --heads origin witness > /dev/null; then
+            git fetch --no-tags --depth=1 origin witness:refs/remotes/origin/witness
+            git worktree add -B witness ledger origin/witness
+          else
+            git worktree add --orphan -b witness ledger
+          fi
+      - name: Append and push
+        env:
+          WITNESS_RECORD: ${{ needs.verify.outputs.record }}
+        run: |
+          message="$(node scripts/witness.js append ledger)"
+          if [ -z "$message" ]; then
+            echo "This release and verdict are already in the ledger."
+            exit 0
+          fi
+          cd ledger
+          git add README.md builds.jsonl
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet -m "$message"
+          git push --quiet origin HEAD:witness
+          echo "$message"
+
+  verdict:
+    name: Verdict
+    needs: [verify, record]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Report
+        env:
+          VERDICT: ${{ needs.verify.outputs.verdict }}
+        run: |
+          case "$VERDICT" in
+            pass) echo "henedo.com passed verification." ;;
+            inconclusive) echo "::warning title=Inconclusive::The check could not finish. See the Verify job summary." ;;
+            *) echo "::error title=Verification failed::henedo.com did not pass verification ($VERDICT). See the Verify job summary."; exit 1 ;;
+          esac

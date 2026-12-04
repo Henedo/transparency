@@ -1,0 +1,5 @@
+node_modules/
+report.json
+ledger/
+*.log
+.DS_Store
