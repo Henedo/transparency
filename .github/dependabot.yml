@@ -16,5 +16,12 @@ updates:
     groups:
       development:
         dependency-type: development
+    ignore:
+      # The types follow the oldest Node.js release `engines` supports (22).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # A new compiler major is adopted deliberately, with its own review.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: deps
